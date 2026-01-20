@@ -1,0 +1,5 @@
+build/
+.cache
+out/
+.vscode/
+CMakePresets.json
