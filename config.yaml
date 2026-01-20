@@ -32,11 +32,11 @@ db_clients:
     # name: Name of the client,'default' by default
   - name: default
     # rdbms: Server type, postgresql,mysql or sqlite3, "postgresql" by default
-    rdbms: mysql
+    rdbms: "mysql"
     # filename: Sqlite3 db file name
     # filename: ''
     # host: Server address,localhost by default
-    host: localhost
+    host: '127.0.0.1'
     # port: Server port, 5432 by default
     port: 3306
     # dbname: Database name
