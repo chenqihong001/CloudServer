@@ -6,6 +6,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(Drogon CONFIG REQUIRED)
 find_package(jwt-cpp CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_path(CPPCODEC_INCLUDE_DIRS "cppcodec/base32_crockford.hpp")
 
 set(SOURCES
@@ -29,6 +30,7 @@ set(SOURCES
     "src/services/HealthService.cpp"
     "src/services/RgwProvisionService.cpp"
     "src/services/UsageService.cpp"
+    "src/services/UsageAutoSyncScheduler.cpp"
     "src/services/UsageSyncService.cpp"
 )
 
@@ -36,4 +38,5 @@ add_executable(${PROJECT_NAME} ${SOURCES})
 target_include_directories(${PROJECT_NAME} PRIVATE src)
 target_link_libraries(${PROJECT_NAME} PRIVATE Drogon::Drogon)
 target_link_libraries(${PROJECT_NAME} PRIVATE jwt-cpp::jwt-cpp)
+target_link_libraries(${PROJECT_NAME} PRIVATE OpenSSL::Crypto)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CPPCODEC_INCLUDE_DIRS})

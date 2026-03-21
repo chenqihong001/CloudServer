@@ -6,6 +6,7 @@
 #include "repositories/UsageDailyRepository.h"
 
 #include <exception>
+#include <unordered_set>
 #include <trantor/utils/Logger.h>
 
 namespace cloud {
@@ -128,6 +129,46 @@ UsageSyncService::syncDailyUsageForUser(int64_t userId,
     LOG_ERROR << "sync usage failed for user_id=" << userId << ": " << e.what();
     co_return std::nullopt;
   }
+}
+
+drogon::Task<UsageBatchSyncResult>
+UsageSyncService::syncDailyUsageForAllReadyUsers(const std::string &statDate) {
+  UsageBatchSyncResult summary;
+  summary.statDate = statDate;
+
+  try {
+    auto rows = co_await db_->execSqlCoro(
+        "SELECT b.user_id "
+        "FROM rgw_tenant_bindings b "
+        "JOIN rgw_credentials c ON c.binding_id = b.id "
+        "WHERE b.status = 1 AND c.is_active = 1 "
+        "ORDER BY b.user_id ASC");
+
+    std::unordered_set<int64_t> userIds;
+    userIds.reserve(rows.size());
+    for (const auto &row : rows) {
+      userIds.insert(row["user_id"].as<int64_t>());
+    }
+
+    summary.totalUsers = static_cast<int>(userIds.size());
+    for (const auto userId : userIds) {
+      ServiceError error = makeServiceError(ErrorCode::kInternalError);
+      auto item = co_await syncDailyUsageForUser(userId, statDate, &error);
+      if (item.has_value()) {
+        ++summary.successUsers;
+      } else {
+        ++summary.failedUsers;
+        LOG_WARN << "auto usage sync failed for user_id=" << userId
+                 << ", date=" << statDate << ", reason=" << error.message;
+      }
+    }
+  } catch (const std::exception &e) {
+    LOG_ERROR << "auto usage sync batch failed for date=" << statDate
+              << ": " << e.what();
+    summary.failedUsers = summary.totalUsers;
+  }
+
+  co_return summary;
 }
 
 } // namespace cloud

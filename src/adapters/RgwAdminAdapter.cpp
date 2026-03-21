@@ -443,6 +443,27 @@ RgwAdminAdapter::createS3KeyAsync(const std::string &tenant, const std::string &
   co_return keyPair;
 }
 
+drogon::Task<bool> RgwAdminAdapter::removeS3KeyAsync(
+    const std::string &tenant, const std::string &uid,
+    const std::string &accessKey, RgwCommandError *err) const {
+  auto result = co_await execAsync(
+      "key rm --tenant " + shellQuote(tenant) + " --uid " + shellQuote(uid) +
+      " --access-key " + shellQuote(accessKey) + " --key-type s3 --format json");
+  if (result.exitCode != 0) {
+    if (err) {
+      err->code = toErrorValue(ErrorCode::kRgwCommandFailed);
+      err->message = "rgw key remove failed";
+      err->stderrText = result.stderrText;
+    }
+    co_return false;
+  }
+
+  if (err) {
+    *err = {};
+  }
+  co_return true;
+}
+
 drogon::Task<std::optional<RgwUserStats>>
 RgwAdminAdapter::getUserStatsAsync(const std::string &rgwUserCompound,
                                    RgwCommandError *err) const {

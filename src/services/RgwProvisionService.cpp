@@ -1,11 +1,17 @@
 #include "services/RgwProvisionService.h"
 
+#include "common/AppConfig.h"
+#include "common/CodecUtils.h"
 #include "common/TenantNaming.h"
 #include "repositories/AuditLogRepository.h"
 #include "repositories/CredentialRepository.h"
 #include "repositories/TenantBindingRepository.h"
 
+#include <openssl/evp.h>
+#include <openssl/rand.h>
 #include <exception>
+#include <memory>
+#include <vector>
 #include <trantor/utils/Logger.h>
 
 namespace cloud {
@@ -19,9 +25,108 @@ struct BindingState {
 
 } // namespace
 
-std::string RgwProvisionService::encryptSecret(const std::string &plain) {
-  // TODO: Replace this placeholder with AES-GCM before production rollout.
-  return "enc:" + plain;
+std::optional<std::string>
+RgwProvisionService::encryptSecret(const std::string &plain,
+                                   ServiceError *error) {
+  try {
+    const auto keyRaw = Base64Codec::decodeToBytes(getSecretCipherKeyB64());
+    if (keyRaw.size() != 32) {
+      if (error) {
+        *error = makeServiceError(
+            ErrorCode::kInternalError,
+            "invalid secret cipher key length, require 32-byte AES key");
+      }
+      return std::nullopt;
+    }
+
+    std::vector<uint8_t> nonce(12, 0);
+    if (RAND_bytes(nonce.data(), static_cast<int>(nonce.size())) != 1) {
+      if (error) {
+        *error =
+            makeServiceError(ErrorCode::kInternalError, "generate random nonce failed");
+      }
+      return std::nullopt;
+    }
+
+    std::vector<uint8_t> cipher(plain.size() + 16, 0);
+    std::vector<uint8_t> tag(16, 0);
+
+    std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)> ctx(
+        EVP_CIPHER_CTX_new(), &EVP_CIPHER_CTX_free);
+    if (!ctx) {
+      if (error) {
+        *error =
+            makeServiceError(ErrorCode::kInternalError, "create cipher context failed");
+      }
+      return std::nullopt;
+    }
+
+    if (EVP_EncryptInit_ex(ctx.get(), EVP_aes_256_gcm(), nullptr, nullptr, nullptr) !=
+        1) {
+      if (error) {
+        *error = makeServiceError(ErrorCode::kInternalError,
+                                  "initialize AES-GCM context failed");
+      }
+      return std::nullopt;
+    }
+    if (EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IVLEN,
+                            static_cast<int>(nonce.size()), nullptr) != 1) {
+      if (error) {
+        *error = makeServiceError(ErrorCode::kInternalError,
+                                  "set AES-GCM nonce length failed");
+      }
+      return std::nullopt;
+    }
+    if (EVP_EncryptInit_ex(ctx.get(), nullptr, nullptr, keyRaw.data(),
+                           nonce.data()) != 1) {
+      if (error) {
+        *error = makeServiceError(ErrorCode::kInternalError,
+                                  "bind AES-GCM key/nonce failed");
+      }
+      return std::nullopt;
+    }
+
+    int written = 0;
+    int totalWritten = 0;
+    if (EVP_EncryptUpdate(ctx.get(), cipher.data(), &written,
+                          reinterpret_cast<const uint8_t *>(plain.data()),
+                          static_cast<int>(plain.size())) != 1) {
+      if (error) {
+        *error = makeServiceError(ErrorCode::kInternalError,
+                                  "AES-GCM encryption failed");
+      }
+      return std::nullopt;
+    }
+    totalWritten += written;
+
+    if (EVP_EncryptFinal_ex(ctx.get(), cipher.data() + totalWritten, &written) != 1) {
+      if (error) {
+        *error = makeServiceError(ErrorCode::kInternalError,
+                                  "AES-GCM finalize failed");
+      }
+      return std::nullopt;
+    }
+    totalWritten += written;
+    cipher.resize(static_cast<size_t>(totalWritten));
+
+    if (EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_GET_TAG,
+                            static_cast<int>(tag.size()), tag.data()) != 1) {
+      if (error) {
+        *error = makeServiceError(ErrorCode::kInternalError, "read AES-GCM tag failed");
+      }
+      return std::nullopt;
+    }
+
+    // 密文格式：aesgcm:v1:<nonce_b64>:<cipher_b64>:<tag_b64>
+    return "aesgcm:v1:" + Base64Codec::encode(nonce) + ":" +
+           Base64Codec::encode(cipher) + ":" + Base64Codec::encode(tag);
+  } catch (const std::exception &e) {
+    if (error) {
+      *error = makeServiceError(ErrorCode::kInternalError,
+                                std::string("encrypt secret failed: ") + e.what());
+    }
+    return std::nullopt;
+  }
 }
 
 std::string RgwProvisionService::maskAccessKey(const std::string &ak) const {
@@ -68,6 +173,7 @@ RgwProvisionService::provisionForUser(int64_t userId, const std::string &usernam
     // Phase 1: Use a short transaction to ensure the tenant binding exists and
     // check whether a reusable active credential is already present.
     BindingState initialState;
+    bool reusedAfterRace = false;
     {
       auto tx = co_await db_->newTransactionCoro();
       TenantBindingRepository bindingRepo(tx);
@@ -181,20 +287,47 @@ RgwProvisionService::provisionForUser(int64_t userId, const std::string &usernam
         out.accessKey = latestActive->accessKey;
         out.secretKey.clear();
         out.secretReturned = false;
+        reusedAfterRace = true;
+      } else {
+        auto secretCipher = encryptSecret(rgwKey->secretKey, error);
+        if (!secretCipher.has_value()) {
+          Json::Value detail;
+          detail["tenant"] = out.tenant;
+          detail["rgw_user"] = out.rgwUser;
+          detail["phase"] = "encrypt_secret";
+          detail["reason"] = error ? error->message
+                                   : defaultErrorMessage(ErrorCode::kInternalError);
+          co_await recordProvisionAudit(userId, out.rgwUser, "failed", detail);
+          co_return std::nullopt;
+        }
 
-        Json::Value detail;
-        detail["tenant"] = out.tenant;
-        detail["rgw_user"] = out.rgwUser;
-        detail["mode"] = "reuse_after_race";
-        co_await recordProvisionAudit(userId, out.rgwUser, "success", detail);
-        co_return out;
+        co_await credRepo.insertActive(latestBinding->id, rgwKey->accessKey,
+                                       *secretCipher);
+        out.tenant = latestBinding->tenant;
+        out.rgwUid = latestBinding->rgwUid;
+        out.rgwUser = latestBinding->rgwUserCompound;
       }
+    }
 
-      co_await credRepo.insertActive(latestBinding->id, rgwKey->accessKey,
-                                     encryptSecret(rgwKey->secretKey));
-      out.tenant = latestBinding->tenant;
-      out.rgwUid = latestBinding->rgwUid;
-      out.rgwUser = latestBinding->rgwUserCompound;
+    if (reusedAfterRace) {
+      // 并发场景下若本次请求在 RGW 侧生成了新 key，但数据库中已有其他请求落库，
+      // 则主动回收这把多余 key，避免长期残留不可见凭证。
+      RgwCommandError cleanupError;
+      bool cleanupOk = co_await rgw_.removeS3KeyAsync(
+          out.tenant, out.rgwUid, rgwKey->accessKey, &cleanupError);
+
+      Json::Value detail;
+      detail["tenant"] = out.tenant;
+      detail["rgw_user"] = out.rgwUser;
+      detail["mode"] = "reuse_after_race";
+      detail["cleanup_access_key"] = rgwKey->accessKey;
+      detail["cleanup_removed"] = cleanupOk;
+      if (!cleanupOk) {
+        detail["cleanup_error"] = cleanupError.message;
+        detail["cleanup_stderr"] = cleanupError.stderrText;
+      }
+      co_await recordProvisionAudit(userId, out.rgwUser, "success", detail);
+      co_return out;
     }
 
     out.accessKey = rgwKey->accessKey;

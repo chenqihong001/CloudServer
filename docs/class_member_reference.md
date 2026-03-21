@@ -124,6 +124,7 @@
 | `createUserWithGeneratedKeyAsync(tenant, uid, displayName, err)` | `Task<optional<RgwKeyPair>>` | 创建 tenant-user 并自动生成 AK/SK |
 | `userExistsAsync(tenant, uid, err)` | `Task<bool>` | 判断 RGW 用户是否存在 |
 | `createS3KeyAsync(tenant, uid, err)` | `Task<optional<RgwKeyPair>>` | 为现有 RGW 用户创建新 AK/SK |
+| `removeS3KeyAsync(tenant, uid, accessKey, err)` | `Task<bool>` | 删除指定 AK（竞态补偿回收） |
 | `getUserStatsAsync(rgwUserCompound, err)` | `Task<optional<RgwUserStats>>` | 查询用户容量统计 |
 | `getUsageSummaryAsync(rgwUserCompound, startDate, endDate, err)` | `Task<optional<RgwUsageSummary>>` | 查询 usage 汇总 |
 | `listBucketsAsync(rgwUserCompound, err)` | `Task<optional<vector<RgwBucketInfo>>>` | 列桶 |
@@ -216,6 +217,9 @@
 | `getJwtExpiresIn()` | `int` | JWT 过期秒数 |
 | `getBootstrapAdminUsername()` | `string` | 启动期管理员用户名 |
 | `getBootstrapAdminPassword()` | `string` | 启动期管理员密码 |
+| `getSecretCipherKeyB64()` | `string` | 获取 SK 加密密钥（Base64） |
+| `isUsageAutoSyncEnabled()` | `bool` | 是否启用 usage 自动采集 |
+| `getUsageAutoSyncIntervalSec()` | `int` | usage 自动采集周期（秒） |
 
 ### 2.6 `Base64Codec`（class）
 文件：[CodecUtils.h](/home/chen/projects/CloudServer/src/common/CodecUtils.h)
@@ -346,7 +350,7 @@
 | 函数 | 返回 | 作用 |
 |---|---|---|
 | `overview(req, cb)` | `Task<>` | 读取 `usage_daily` 汇总 |
-| `trend(req, cb)` | `Task<>` | 读取近 N 天 usage 曲线数据 |
+| `trend(req, cb)` | `Task<>` | 读取趋势曲线（day/week/month） |
 | `sync(req, cb)` | `Task<>` | 主动同步某日 usage 到数据库 |
 
 ### 3.5 `BucketController`（class）
@@ -628,7 +632,7 @@
 
 | 函数 | 返回 | 作用 |
 |---|---|---|
-| `encryptSecret(plain)` | `string` | SK 加密（当前为占位实现） |
+| `encryptSecret(plain, error)` | `optional<string>` | SK 加密（AES-256-GCM） |
 | `maskAccessKey(ak)` | `string` | AK 脱敏 |
 | `buildRgwServiceError(error)` | `ServiceError` | RGW 错误映射 |
 | `recordProvisionAudit(userId, target, result, detail)` | `Task<void>` | provision 审计日志 |
@@ -666,11 +670,11 @@
 ### 6.8.1 `UsageTrendPoint`（struct）
 文件：[UsageService.h](/home/chen/projects/CloudServer/src/services/UsageService.h)
 
-作用：`usage/trend` 单日数据点模型。
+作用：`usage/trend` 单个周期数据点模型。
 
 | 成员 | 类型 | 作用 |
 |---|---|---|
-| `statDate` | `std::string` | 统计日期（YYYY-MM-DD） |
+| `statDate` | `std::string` | 周期起始日期（YYYY-MM-DD） |
 | `totalBytes` | `int64_t` | 当日容量快照 |
 | `ops` | `int64_t` | 当日请求数 |
 | `bytesIn` | `int64_t` | 当日入流量 |
@@ -685,6 +689,7 @@
 |---|---|---|
 | `rgwUser` | `std::string` | RGW 用户名 |
 | `days` | `int` | 查询窗口天数 |
+| `granularity` | `std::string` | 聚合粒度（day/week/month） |
 | `rangeStart` | `std::string` | 查询窗口起始日期 |
 | `rangeEnd` | `std::string` | 查询窗口结束日期 |
 | `points` | `std::vector<UsageTrendPoint>` | 按日趋势点列表 |
@@ -722,7 +727,7 @@
 |---|---|---|
 | `UsageService(db)` | 构造 | 注入数据库客户端 |
 | `getOverviewForUser(userId)` | `Task<UsageOverviewResult>` | 聚合查询概览 |
-| `getTrendForUser(userId, days)` | `Task<UsageTrendResult>` | 查询近 N 天趋势 |
+| `getTrendForUser(userId, days, granularity)` | `Task<UsageTrendResult>` | 查询趋势（day/week/month），并补齐缺失周期 |
 
 ### 6.10 `UsageSyncResult`（struct）
 文件：[UsageSyncService.h](/home/chen/projects/CloudServer/src/services/UsageSyncService.h)
@@ -737,6 +742,18 @@
 | `ops` | `int64_t` | 请求数 |
 | `bytesIn` | `int64_t` | 入流量 |
 | `bytesOut` | `int64_t` | 出流量 |
+
+### 6.10.1 `UsageBatchSyncResult`（struct）
+文件：[UsageSyncService.h](/home/chen/projects/CloudServer/src/services/UsageSyncService.h)
+
+作用：usage 自动采集批量执行结果。
+
+| 成员 | 类型 | 作用 |
+|---|---|---|
+| `statDate` | `std::string` | 同步日期 |
+| `totalUsers` | `int` | 参与同步的用户数 |
+| `successUsers` | `int` | 同步成功用户数 |
+| `failedUsers` | `int` | 同步失败用户数 |
 
 ### 6.11 `UsageSyncService`（class）
 文件：[UsageSyncService.h](/home/chen/projects/CloudServer/src/services/UsageSyncService.h)
@@ -756,6 +773,7 @@
 |---|---|---|
 | `UsageSyncService(db, rgw)` | 构造 | 注入依赖 |
 | `syncDailyUsageForUser(userId, statDate, error)` | `Task<optional<UsageSyncResult>>` | 同步单日统计 |
+| `syncDailyUsageForAllReadyUsers(statDate)` | `Task<UsageBatchSyncResult>` | 同步所有已开通用户（定时任务入口） |
 
 私有成员函数：
 
@@ -763,6 +781,15 @@
 |---|---|---|
 | `buildRgwServiceError(error)` | `ServiceError` | RGW 错误映射 |
 | `recordSyncAudit(userId, target, result, detail)` | `Task<void>` | usage 同步审计 |
+
+### 6.11.1 `UsageAutoSyncScheduler.h` 中自由函数
+文件：[UsageAutoSyncScheduler.h](/home/chen/projects/CloudServer/src/services/UsageAutoSyncScheduler.h)
+
+作用：注册后台 usage 自动采集任务。
+
+| 函数 | 返回 | 作用 |
+|---|---|---|
+| `registerUsageAutoSyncScheduler()` | `void` | 注册定时采集任务（含单进程防重入） |
 
 ### 6.12 `HealthStatus`（struct）
 文件：[HealthService.h](/home/chen/projects/CloudServer/src/services/HealthService.h)
@@ -774,12 +801,13 @@
 | `dbReady` | `bool` | DB 是否可用 |
 | `redisReady` | `bool` | Redis 是否可用 |
 | `rgwReady` | `bool` | RGW 是否可用 |
+| `rgwDataPlaneReady` | `bool` | RGW 数据面是否可读 |
 
 成员函数：
 
 | 函数 | 返回 | 作用 |
 |---|---|---|
-| `allReady()` | `bool` | 判断三组件是否全部健康 |
+| `allReady()` | `bool` | 判断 DB/Redis/RGW 控制面/数据面是否全部健康 |
 
 ### 6.13 `HealthCheckResult`（struct）
 文件：[HealthService.h](/home/chen/projects/CloudServer/src/services/HealthService.h)

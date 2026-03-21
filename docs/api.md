@@ -38,7 +38,8 @@
     "components": {
       "db": true,
       "redis": true,
-      "rgw": false
+      "rgw": true,
+      "rgw_data_plane": true
     },
     "checked_at": "2026-03-21 12:34:56"
   }
@@ -47,9 +48,11 @@
 
 说明：
 
-1. `status` 为总体状态：`ok` 表示三组件全部健康，`degraded` 表示至少有一个组件不健康。
-2. `components.db`、`components.redis`、`components.rgw` 分别表示单项探活结果。
-3. 该接口用于运维/控制台观察，不要求所有组件都健康才返回成功响应。
+1. `status` 为总体状态：`ok` 表示全部探活通过，`degraded` 表示至少一项不健康。
+2. `components.db`、`components.redis`、`components.rgw` 为基础依赖探活结果。
+3. `components.rgw_data_plane` 为 RGW 数据面读取探测（基于样本 tenant-user 列桶）。
+4. 当系统尚无任何已开通 tenant-user 时，`rgw_data_plane` 会以“可用”返回，避免冷启动阶段误报。
+5. 该接口用于运维/控制台观察，不要求所有组件都健康才返回成功响应。
 
 ### `POST /api/v1/auth/login`
 
@@ -188,6 +191,7 @@ Authorization: Bearer <token>
 请求参数：
 
 1. `days`（可选）：默认 `7`，范围 `1-90`
+2. `granularity`（可选）：`day` / `week` / `month`，默认 `day`
 
 响应：
 
@@ -198,11 +202,12 @@ Authorization: Bearer <token>
   "data": {
     "rgw_user": "u_1$owner",
     "days": 7,
+    "granularity": "week",
     "range_start": "2026-03-15",
     "range_end": "2026-03-21",
     "points": [
       {
-        "stat_date": "2026-03-21",
+        "stat_date": "2026-03-16",
         "total_bytes": 0,
         "ops": 0,
         "bytes_in": 0,
@@ -216,10 +221,12 @@ Authorization: Bearer <token>
 
 说明：
 
-1. 返回数据来源于 `usage_daily`，按 `stat_date` 升序排序。
-2. 当区间内没有数据时，`points` 为空数组，`count=0`。
-3. 当用户尚未 provision 凭证时，接口返回 `10023`。
-4. 当 `days` 不在 `1-90` 范围时，接口返回 `10001`。
+1. 返回数据来源于 `usage_daily`，按时间窗口升序输出。
+2. 当 `granularity=day` 时，接口会按查询窗口补齐缺失日期，缺失天的统计值为 `0`，`count=days`。
+3. 当 `granularity=week/month` 时，接口会做周期聚合并补齐缺失周期，`stat_date` 表示周期起始日期。
+4. 当用户尚未 provision 凭证时，接口返回 `10023`。
+5. 当 `days` 不在 `1-90` 范围时，接口返回 `10001`。
+6. 当 `granularity` 非 `day/week/month` 时，接口返回 `10001`。
 
 ### `POST /api/v1/usage/sync`
 
@@ -242,6 +249,7 @@ Authorization: Bearer <token>
 1. `stat_date` 可选，不传时默认同步当天。
 2. 日期格式固定为 `YYYY-MM-DD`。
 3. 接口会调用 `radosgw-admin user stats` 与 `radosgw-admin usage show`，并写入 `usage_daily`。
+4. 系统还会按配置执行后台定时采集，无需每次都手动触发。
 
 响应：
 

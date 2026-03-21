@@ -7,6 +7,7 @@
 #include <drogon/drogon.h>
 #include <ctime>
 #include <iomanip>
+#include <cctype>
 #include <regex>
 #include <sstream>
 #include <trantor/utils/Logger.h>
@@ -53,6 +54,33 @@ int parseTrendDays(const std::string &value, bool *ok) {
     }
     return 7;
   }
+}
+
+std::string toLowerCopy(std::string value) {
+  for (auto &ch : value) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return value;
+}
+
+std::string parseGranularity(const std::string &value, bool *ok) {
+  if (ok) {
+    *ok = true;
+  }
+
+  if (value.empty()) {
+    return "day";
+  }
+
+  const auto normalized = toLowerCopy(value);
+  if (normalized == "day" || normalized == "week" || normalized == "month") {
+    return normalized;
+  }
+
+  if (ok) {
+    *ok = false;
+  }
+  return "day";
 }
 
 } // namespace
@@ -102,8 +130,18 @@ drogon::Task<> UsageController::trend(
       co_return;
     }
 
+    bool granularityValid = true;
+    const auto granularity =
+        parseGranularity(req->getParameter("granularity"), &granularityValid);
+    if (!granularityValid) {
+      cb(makeErr(ErrorCode::kBadRequest,
+                 "granularity must be one of day, week, month"));
+      co_return;
+    }
+
     UsageService usageService(drogon::app().getDbClient("default"));
-    auto trendResult = co_await usageService.getTrendForUser(userId, days);
+    auto trendResult =
+        co_await usageService.getTrendForUser(userId, days, granularity);
     if (!trendResult.ok()) {
       cb(makeErr(
           trendResult.error.value_or(makeServiceError(ErrorCode::kInternalError))));
@@ -113,6 +151,7 @@ drogon::Task<> UsageController::trend(
     Json::Value data;
     data["rgw_user"] = trendResult.data->rgwUser;
     data["days"] = trendResult.data->days;
+    data["granularity"] = trendResult.data->granularity;
     data["range_start"] = trendResult.data->rangeStart;
     data["range_end"] = trendResult.data->rangeEnd;
 

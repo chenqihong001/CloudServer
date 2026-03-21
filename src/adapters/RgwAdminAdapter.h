@@ -91,6 +91,17 @@ public:
       RgwCommandError *err) const;
 
   /**
+   * @brief 删除指定 AK 的 S3 key。
+   * @param tenant RGW tenant
+   * @param uid RGW uid
+   * @param accessKey 需要删除的 AK
+   */
+  drogon::Task<bool> removeS3KeyAsync(const std::string &tenant,
+                                      const std::string &uid,
+                                      const std::string &accessKey,
+                                      RgwCommandError *err) const;
+
+  /**
    * @brief 读取 RGW 用户当前聚合后的容量统计。
    * @param rgwUserCompound 完整 RGW 用户名，格式为 <tenant>$<uid>
    */

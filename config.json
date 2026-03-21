@@ -355,6 +355,18 @@
                 "username": "admin",
                 "password": "admin123"
             }
+        },
+        "security": {
+            // 32 字节 AES Key 的 Base64；生产环境请改为安全密钥并通过环境变量覆盖。
+            "secret_cipher_key_b64": "MDEyMzQ1Njc4OUFCQ0RFRjAxMjM0NTY3ODlBQkNERUY="
+        },
+        "usage": {
+            "auto_sync": {
+                // 是否启用 usage 定时采集
+                "enabled": true,
+                // 采集周期（秒）
+                "interval_sec": 3600
+            }
         }
     }
 }

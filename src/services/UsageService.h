@@ -38,6 +38,7 @@ struct UsageTrendPoint {
 struct UsageTrend {
   std::string rgwUser;
   int days = 7;
+  std::string granularity = "day";
   std::string rangeStart;
   std::string rangeEnd;
   std::vector<UsageTrendPoint> points;
@@ -62,7 +63,8 @@ public:
   /**
    * @brief 查询当前用户近 N 天 usage 趋势（按天）。
    */
-  drogon::Task<UsageTrendResult> getTrendForUser(int64_t userId, int days);
+  drogon::Task<UsageTrendResult> getTrendForUser(int64_t userId, int days,
+                                                 const std::string &granularity);
 
 private:
   drogon::orm::DbClientPtr db_;

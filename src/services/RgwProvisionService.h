@@ -34,7 +34,8 @@ public:
       int64_t userId, ServiceError *error);
 
 private:
-  std::string encryptSecret(const std::string &plain);
+  std::optional<std::string> encryptSecret(const std::string &plain,
+                                           ServiceError *error);
   std::string maskAccessKey(const std::string &ak) const;
   ServiceError buildRgwServiceError(const RgwCommandError &error) const;
   drogon::Task<void> recordProvisionAudit(int64_t userId, const std::string &target,

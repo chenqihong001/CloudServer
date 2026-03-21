@@ -30,6 +30,7 @@ drogon::Task<> HealthController::status(
     data["components"]["db"] = healthResult.data->dbReady;
     data["components"]["redis"] = healthResult.data->redisReady;
     data["components"]["rgw"] = healthResult.data->rgwReady;
+    data["components"]["rgw_data_plane"] = healthResult.data->rgwDataPlaneReady;
     data["checked_at"] = trantor::Date::now().toFormattedStringLocal(false);
     cb(makeOk(data));
     co_return;

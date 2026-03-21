@@ -29,6 +29,7 @@ public:
    *
    * 请求参数：
    * 1. `days`（可选）：默认 7，范围 1-90
+   * 2. `granularity`（可选）：`day` / `week` / `month`，默认 `day`
    */
   drogon::Task<> trend(drogon::HttpRequestPtr req,
                        std::function<void(const drogon::HttpResponsePtr &)> cb);

@@ -1,3 +1,5 @@
+#include "services/UsageAutoSyncScheduler.h"
+
 #include <drogon/drogon.h>
 
 #include <filesystem>
@@ -21,6 +23,7 @@ int main() {
   auto configPath = resolveConfigPath();
   drogon::app().loadConfigFile(configPath);
   drogon::app().addListener("0.0.0.0", 5566);
+  cloud::registerUsageAutoSyncScheduler();
   drogon::app().run();
   return 0;
 }

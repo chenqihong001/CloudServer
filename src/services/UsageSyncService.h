@@ -20,6 +20,13 @@ struct UsageSyncResult {
   int64_t bytesOut = 0;
 };
 
+struct UsageBatchSyncResult {
+  std::string statDate;
+  int totalUsers = 0;
+  int successUsers = 0;
+  int failedUsers = 0;
+};
+
 /**
  * @brief 从 RGW 拉取 usage/user stats，并落库到 `usage_daily`。
  */
@@ -35,6 +42,14 @@ public:
    */
   drogon::Task<std::optional<UsageSyncResult>> syncDailyUsageForUser(
       int64_t userId, const std::string &statDate, ServiceError *error);
+
+  /**
+   * @brief 同步所有已开通 tenant-user 的用户在指定日期的 usage。
+   *
+   * 该接口主要用于定时采集任务。
+   */
+  drogon::Task<UsageBatchSyncResult> syncDailyUsageForAllReadyUsers(
+      const std::string &statDate);
 
 private:
   ServiceError buildRgwServiceError(const RgwCommandError &error) const;

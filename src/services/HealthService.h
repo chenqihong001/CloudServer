@@ -18,11 +18,14 @@ struct HealthStatus {
   bool dbReady = false;
   bool redisReady = false;
   bool rgwReady = false;
+  bool rgwDataPlaneReady = false;
 
   /**
    * @brief 判断当前三个组件是否全部健康。
    */
-  bool allReady() const { return dbReady && redisReady && rgwReady; }
+  bool allReady() const {
+    return dbReady && redisReady && rgwReady && rgwDataPlaneReady;
+  }
 };
 
 /**
