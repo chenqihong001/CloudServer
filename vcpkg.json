@@ -1,16 +1,15 @@
 {
   "dependencies": [
-    "cppcodec",
     {
       "name": "drogon",
       "features": [
-        "ctl",
         "mysql",
-        "orm",
         "redis",
-        "yaml"
+        "ctl"
       ]
     },
+    "jwt-cpp",
+    "cppcodec",
     "openssl"
   ]
 }

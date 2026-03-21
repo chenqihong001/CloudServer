@@ -3,3 +3,7 @@ build/
 out/
 .vscode/
 CMakePresets.json
+uploads
+CODEX.md
+back
+describe.md
