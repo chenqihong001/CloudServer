@@ -7,9 +7,7 @@
 
 namespace cloud {
 
-bool UserProvisioningService::extractFirstKeyPair(const Json::Value &json,
-                                                  std::string *accessKey,
-                                                  std::string *secretKey) {
+bool UserProvisioningService::extractFirstKeyPair(const Json::Value &json, std::string *accessKey, std::string *secretKey) {
   if (accessKey == nullptr || secretKey == nullptr) {
     return false;
   }
@@ -37,14 +35,11 @@ bool UserProvisioningService::extractFirstKeyPair(const Json::Value &json,
   return !accessKey->empty() && !secretKey->empty();
 }
 
-drogon::Task<ApiResult<EmptyData>> UserProvisioningService::ensurePolicyCredential(
-    int64_t userId,
-    const std::string &tenant,
-    const std::string &compound,
-    const Json::Value *createUserRespJson) {
+drogon::Task<ApiResult<EmptyData>> UserProvisioningService::ensurePolicyCredential(int64_t userId, const std::string &tenant,
+                                                                                   const std::string &compound,
+                                                                                   const Json::Value *createUserRespJson) {
   auto existing = co_await policyCredentialRepository_.findByUserId(userId);
-  if (existing.has_value() && existing->status == "active" && !existing->accessKey.empty() &&
-      !existing->secretKeyCipher.empty()) {
+  if (existing.has_value() && existing->status == "active" && !existing->accessKey.empty() && !existing->secretKeyCipher.empty()) {
     co_return ApiResult<EmptyData>::success(EmptyData{});
   }
 
@@ -58,21 +53,17 @@ drogon::Task<ApiResult<EmptyData>> UserProvisioningService::ensurePolicyCredenti
     auto keyResp = co_await rgwAdminClient_.createKey(compound);
     if (!keyResp.ok()) {
       co_return ApiResult<EmptyData>::failure(
-          keyResp.error.value_or(makeServiceError(ErrorCode::kRgwCommandFailed,
-                                                  "create policy credential failed")));
+          keyResp.error.value_or(makeServiceError(ErrorCode::kRgwCommandFailed, "create policy credential failed")));
     }
 
     if (!extractFirstKeyPair(*keyResp.data, &accessKey, &secretKey)) {
-      co_return ApiResult<EmptyData>::failure(
-          makeServiceError(ErrorCode::kRgwParseFailed,
-                           "rgw create key output missing access_key/secret_key"));
+      co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kRgwParseFailed, "rgw create key output missing access_key/secret_key"));
     }
   }
 
   const auto secretCipher = secretCipher_.encrypt(secretKey);
   if (secretCipher.empty()) {
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kInternalError, "encrypt policy secret failed"));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kInternalError, "encrypt policy secret failed"));
   }
 
   PolicyCredentialEntity policyCred;
@@ -86,8 +77,7 @@ drogon::Task<ApiResult<EmptyData>> UserProvisioningService::ensurePolicyCredenti
 
   bool upserted = co_await policyCredentialRepository_.upsertCredential(policyCred);
   if (!upserted) {
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kDbError, "save policy credential failed"));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kDbError, "save policy credential failed"));
   }
 
   co_return ApiResult<EmptyData>::success(EmptyData{});
@@ -112,18 +102,12 @@ std::string UserProvisioningService::sanitizeUid(const std::string &username) co
   return out;
 }
 
-std::string UserProvisioningService::buildTenant(const UserEntity &user) const {
-  return "u" + std::to_string(user.id);
-}
+std::string UserProvisioningService::buildTenant(const UserEntity &user) const { return "u" + std::to_string(user.id); }
 
-drogon::Task<ApiResult<EmptyData>>
-UserProvisioningService::provisionForUser(const UserEntity &user) {
+drogon::Task<ApiResult<EmptyData>> UserProvisioningService::provisionForUser(const UserEntity &user) {
   auto existing = co_await rgwAccountRepository_.findByUserId(user.id);
   if (existing.has_value() && existing->status == "active") {
-    auto credResp = co_await ensurePolicyCredential(user.id,
-                                                    existing->tenant,
-                                                    existing->rgwUserCompound,
-                                                    nullptr);
+    auto credResp = co_await ensurePolicyCredential(user.id, existing->tenant, existing->rgwUserCompound, nullptr);
     if (!credResp.ok()) {
       co_return credResp;
     }
@@ -145,23 +129,17 @@ UserProvisioningService::provisionForUser(const UserEntity &user) {
 
   (void)co_await rgwAccountRepository_.createMapping(mapping);
 
-  auto createResp =
-      co_await rgwAdminClient_.createUser(tenant, rgwUid, user.username, user.email);
+  auto createResp = co_await rgwAdminClient_.createUser(tenant, rgwUid, user.username, user.email);
   if (!createResp.ok()) {
-    const auto err = createResp.error.value_or(
-        makeServiceError(ErrorCode::kProvisionFailed, "create rgw user failed"));
-    (void)co_await rgwAccountRepository_.updateProvisionStatus(
-        user.id, "failed", err.message);
+    const auto err = createResp.error.value_or(makeServiceError(ErrorCode::kProvisionFailed, "create rgw user failed"));
+    (void)co_await rgwAccountRepository_.updateProvisionStatus(user.id, "failed", err.message);
 
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kProvisionFailed,
-                         "provision rgw account failed: " + err.message));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kProvisionFailed, "provision rgw account failed: " + err.message));
   }
 
   auto credResp = co_await ensurePolicyCredential(user.id, tenant, compound, &(*createResp.data));
   if (!credResp.ok()) {
-    (void)co_await rgwAccountRepository_.updateProvisionStatus(
-        user.id, "failed", credResp.error->message);
+    (void)co_await rgwAccountRepository_.updateProvisionStatus(user.id, "failed", credResp.error->message);
     co_return credResp;
   }
 
@@ -171,12 +149,10 @@ UserProvisioningService::provisionForUser(const UserEntity &user) {
   co_return ApiResult<EmptyData>::success(EmptyData{});
 }
 
-drogon::Task<ApiResult<Json::Value>>
-UserProvisioningService::getProvisionStatus(int64_t userId) {
+drogon::Task<ApiResult<Json::Value>> UserProvisioningService::getProvisionStatus(int64_t userId) {
   auto mapping = co_await rgwAccountRepository_.findByUserId(userId);
   if (!mapping.has_value()) {
-    co_return ApiResult<Json::Value>::failure(
-        makeServiceError(ErrorCode::kNotFound, "rgw account mapping not found"));
+    co_return ApiResult<Json::Value>::failure(makeServiceError(ErrorCode::kNotFound, "rgw account mapping not found"));
   }
 
   Json::Value data;

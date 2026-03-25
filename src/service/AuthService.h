@@ -6,6 +6,7 @@
 #include "repository/EmailCodeRepository.h"
 #include "repository/SessionRepository.h"
 #include "repository/UserRepository.h"
+#include "service/EmailService.h"
 #include "service/UserProvisioningService.h"
 
 #include <cstddef>
@@ -47,6 +48,7 @@ private:
   UserRepository userRepository_;
   SessionRepository sessionRepository_;
   EmailCodeRepository emailCodeRepository_;
+  EmailService emailService_;
   UserProvisioningService userProvisioningService_;
   JwtProvider jwtProvider_;
   PasswordHasher passwordHasher_;

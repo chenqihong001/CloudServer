@@ -184,7 +184,11 @@ drogon::Task<ApiResult<EmptyData>> AuthService::registerUser(const std::string &
     co_return codeResp;
   }
 
-  // MVP phase: email sending integration is pending. Code is stored in redis.
+  auto mailResp = co_await emailService_.sendVerificationCode(email, code);
+  if (!mailResp.ok()) {
+    co_return mailResp;
+  }
+
   co_return ApiResult<EmptyData>::success(EmptyData{});
 }
 
@@ -320,6 +324,11 @@ drogon::Task<ApiResult<EmptyData>> AuthService::resendCode(const std::string &em
     co_return writeResp;
   }
 
+  auto mailResp = co_await emailService_.sendVerificationCode(email, code);
+  if (!mailResp.ok()) {
+    co_return mailResp;
+  }
+
   co_return ApiResult<EmptyData>::success(EmptyData{});
 }
 
@@ -338,6 +347,11 @@ drogon::Task<ApiResult<EmptyData>> AuthService::forgotPassword(const std::string
   auto writeResp = co_await writeEmailCode(email, code);
   if (!writeResp.ok()) {
     co_return writeResp;
+  }
+
+  auto mailResp = co_await emailService_.sendPasswordResetCode(email, code);
+  if (!mailResp.ok()) {
+    co_return mailResp;
   }
 
   co_return ApiResult<EmptyData>::success(EmptyData{});

@@ -15,13 +15,11 @@ std::string jsonStringOrEmpty(const Json::Value &obj, const char *key) {
 
 } // namespace
 
-ApiResult<Json::Value>
-AccessKeyService::parseCreateKeyResult(const Json::Value &rgwResult) const {
+ApiResult<Json::Value> AccessKeyService::parseCreateKeyResult(const Json::Value &rgwResult) const {
   std::string accessKey;
   std::string secretKey;
 
-  if (rgwResult.isMember("keys") && rgwResult["keys"].isArray() &&
-      !rgwResult["keys"].empty()) {
+  if (rgwResult.isMember("keys") && rgwResult["keys"].isArray() && !rgwResult["keys"].empty()) {
     const auto &first = rgwResult["keys"][0];
     accessKey = jsonStringOrEmpty(first, "access_key");
     secretKey = jsonStringOrEmpty(first, "secret_key");
@@ -33,9 +31,8 @@ AccessKeyService::parseCreateKeyResult(const Json::Value &rgwResult) const {
   }
 
   if (accessKey.empty() || secretKey.empty()) {
-    return ApiResult<Json::Value>::failure(makeServiceError(
-        ErrorCode::kRgwParseFailed,
-        "create key succeeded but response has no access_key/secret_key"));
+    return ApiResult<Json::Value>::failure(
+        makeServiceError(ErrorCode::kRgwParseFailed, "create key succeeded but response has no access_key/secret_key"));
   }
 
   Json::Value out;
@@ -64,20 +61,15 @@ drogon::Task<ApiResult<Json::Value>> AccessKeyService::listKeys(int64_t userId) 
   co_return ApiResult<Json::Value>::success(std::move(data));
 }
 
-drogon::Task<ApiResult<Json::Value>>
-AccessKeyService::createKey(int64_t userId, const std::string &note) {
+drogon::Task<ApiResult<Json::Value>> AccessKeyService::createKey(int64_t userId, const std::string &note) {
   auto mapping = co_await rgwAccountRepository_.findByUserId(userId);
   if (!mapping.has_value() || mapping->status != "active") {
-    co_return ApiResult<Json::Value>::failure(
-        makeServiceError(ErrorCode::kProvisionFailed,
-                         "rgw account not provisioned"));
+    co_return ApiResult<Json::Value>::failure(makeServiceError(ErrorCode::kProvisionFailed, "rgw account not provisioned"));
   }
 
   auto rgwResp = co_await rgwAdminClient_.createKey(mapping->rgwUserCompound);
   if (!rgwResp.ok()) {
-    co_return ApiResult<Json::Value>::failure(
-        rgwResp.error.value_or(makeServiceError(ErrorCode::kRgwCommandFailed,
-                                                "create key failed")));
+    co_return ApiResult<Json::Value>::failure(rgwResp.error.value_or(makeServiceError(ErrorCode::kRgwCommandFailed, "create key failed")));
   }
 
   auto parseResp = parseCreateKeyResult(*rgwResp.data);
@@ -99,65 +91,51 @@ AccessKeyService::createKey(int64_t userId, const std::string &note) {
   co_return ApiResult<Json::Value>::success(std::move(data));
 }
 
-drogon::Task<ApiResult<EmptyData>>
-AccessKeyService::disableKey(int64_t userId, const std::string &accessKey) {
+drogon::Task<ApiResult<EmptyData>> AccessKeyService::disableKey(int64_t userId, const std::string &accessKey) {
   if (accessKey.empty()) {
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kBadRequest, "access_key is required"));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kBadRequest, "access_key is required"));
   }
 
   auto found = co_await accessKeyRepository_.findByAccessKey(accessKey);
   if (!found.has_value() || found->deleted || found->userId != userId) {
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kNotFound, "access key not found"));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kNotFound, "access key not found"));
   }
 
   bool ok = co_await accessKeyRepository_.updateStatus(accessKey, "disabled");
   if (!ok) {
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kDbError, "update key status failed"));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kDbError, "update key status failed"));
   }
 
   co_return ApiResult<EmptyData>::success(EmptyData{});
 }
 
-drogon::Task<ApiResult<EmptyData>>
-AccessKeyService::deleteKey(int64_t userId, const std::string &accessKey) {
+drogon::Task<ApiResult<EmptyData>> AccessKeyService::deleteKey(int64_t userId, const std::string &accessKey) {
   if (accessKey.empty()) {
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kBadRequest, "access_key is required"));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kBadRequest, "access_key is required"));
   }
 
   auto found = co_await accessKeyRepository_.findByAccessKey(accessKey);
   if (!found.has_value() || found->deleted || found->userId != userId) {
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kNotFound, "access key not found"));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kNotFound, "access key not found"));
   }
 
   auto mapping = co_await rgwAccountRepository_.findByUserId(userId);
   if (mapping.has_value() && mapping->status == "active") {
-    auto removeResp =
-        co_await rgwAdminClient_.removeKey(mapping->rgwUserCompound, accessKey);
+    auto removeResp = co_await rgwAdminClient_.removeKey(mapping->rgwUserCompound, accessKey);
     if (!removeResp.ok()) {
-      co_return ApiResult<EmptyData>::failure(
-          removeResp.error.value_or(makeServiceError(ErrorCode::kRgwCommandFailed,
-                                                     "remove key failed")));
+      co_return ApiResult<EmptyData>::failure(removeResp.error.value_or(makeServiceError(ErrorCode::kRgwCommandFailed, "remove key failed")));
     }
   }
 
   bool ok = co_await accessKeyRepository_.markDeleted(accessKey);
   if (!ok) {
-    co_return ApiResult<EmptyData>::failure(
-        makeServiceError(ErrorCode::kDbError, "delete key meta failed"));
+    co_return ApiResult<EmptyData>::failure(makeServiceError(ErrorCode::kDbError, "delete key meta failed"));
   }
 
   co_return ApiResult<EmptyData>::success(EmptyData{});
 }
 
-drogon::Task<ApiResult<Json::Value>>
-AccessKeyService::rotateKey(int64_t userId,
-                            const std::string &oldAccessKey,
-                            const std::string &note) {
+drogon::Task<ApiResult<Json::Value>> AccessKeyService::rotateKey(int64_t userId, const std::string &oldAccessKey, const std::string &note) {
   auto deleteResp = co_await deleteKey(userId, oldAccessKey);
   if (!deleteResp.ok()) {
     co_return ApiResult<Json::Value>::failure(*deleteResp.error);
@@ -174,4 +152,3 @@ AccessKeyService::rotateKey(int64_t userId,
 }
 
 } // namespace cloud
-
